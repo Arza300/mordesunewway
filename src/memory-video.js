@@ -80,38 +80,50 @@
     return bridge;
   }
 
+  function makeBridgeTexture(frame) {
+    const tex = new Texture(frame);
+    tex.format = Texture.RGBAFormat;
+    tex.generateMipmaps = false;
+    tex.minFilter = Texture.LINEAR;
+    tex.magFilter = Texture.LINEAR;
+    tex.dynamic = true;
+    tex.loaded = true;
+    tex.width = frame.width;
+    tex.height = frame.height;
+    return tex;
+  }
+
   function pump(clip) {
     const element = elementOf(clip);
     if (!element || reduce.matches) return;
     element.loop = true;
     element.muted = true;
     element.playsInline = true;
+    if (element.crossOrigin !== 'anonymous') {
+      try { element.crossOrigin = 'anonymous'; } catch (_) {}
+    }
     if (element.ended || (element.readyState >= 2 && element.paused)) {
       if (element.ended) element.currentTime = 0;
       element.play?.().catch(() => {});
     }
     if (element.readyState < 2) return;
-    // After the first decoded frame, own the texture so Hydra cannot rebind the live <video>.
+    // Stop Hydra's VideoTexture from rebinding the live <video> (black on Vercel WebGL2).
     clip.canUpdate = false;
     const frame = paintBridge(element);
-    const tex = clip.texture || clip.videoTexture || clip.uniform?.value;
-    if (frame && tex) {
-      // VideoTexture defaults to RGBFormat; canvas frames are RGBA. RGB+canvas
-      // silently fails texImage2D on WebGL2 (Vercel/Chrome), leaving a black plate.
-      if (tex.image !== frame || tex.format !== Texture.RGBAFormat) {
-        tex.needsReupload = true;
-        delete tex.glFormat;
-      }
+    if (!frame || typeof Texture !== 'function') return;
+    let tex = clip.__bridgeTex;
+    if (!tex) {
+      tex = clip.__bridgeTex = makeBridgeTexture(frame);
+      tex.upload?.();
+    } else {
       tex.image = frame;
-      tex.format = Texture.RGBAFormat;
       tex.width = frame.width;
       tex.height = frame.height;
-      tex.dynamic = true;
       tex.loaded = true;
       tex.needsUpdate = true;
-      tex.upload?.();
-      if (clip.uniform) clip.uniform.value = tex;
     }
+    if (clip.texture && clip.texture !== tex) clip.texture = tex;
+    if (clip.uniform) clip.uniform.value = tex;
   }
 
   function ensureClip() {
