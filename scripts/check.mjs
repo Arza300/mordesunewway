@@ -256,6 +256,8 @@ assert.match(audioToggleSource, /is-phone-hidden/);
 assert.match(audioToggleSource, /ensureDesktopMusic/);
 assert.match(audioToggleSource, /wantMusic/);
 assert.match(audioToggleSource, /resumeAudio/);
+assert.match(audioToggleSource, /unlockEngine/);
+assert.match(audioToggleSource, /BXRDVJA - Ghost Cities/);
 assert.match(html, /assets\/daily\/audio-toggle\.js/);
 assert.match(html, /<title>Mordesu Studio \| Web Design &amp; Development Studio<\/title>|<title>Mordesu Studio \| Web Design & Development Studio<\/title>/);
 assert.match(html, /content="Mordesu Studio \| Web Design &amp; Development Studio"|content="Mordesu Studio \| Web Design & Development Studio"/);

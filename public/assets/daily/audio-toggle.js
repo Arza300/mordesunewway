@@ -209,6 +209,40 @@
     unlocked = true;
   }
 
+  const SONG = 'BXRDVJA - Ghost Cities';
+  let setupArmed = false;
+  let gestured = false;
+
+  function songPlaying() {
+    try {
+      return !!(window.SFXController?.instance?.()?.activeSounds?.[SONG]?.length);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function armAudioEngine() {
+    if (setupArmed || typeof window.GlobalAudio3D?.setup !== 'function') return;
+    try {
+      // مشغّل الأغنية الأصلي بيتأخر؛ نجهّز المحرك بدري عشان أول كليك ما يضيعش.
+      GlobalAudio3D.setup();
+      setupArmed = true;
+    } catch (_) {}
+  }
+
+  function unlockEngine() {
+    if (phoneLayout() || !wantMusic) return;
+    armAudioEngine();
+    if (!window.GlobalAudio3D?.initialized) {
+      // Hydra بيفتح الصوت على mouseup فقط.
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+    }
+    try {
+      const sfx = window.SFXController?.instance?.();
+      if (sfx?.initialized && !songPlaying()) sfx.play?.(SONG);
+    } catch (_) {}
+  }
+
   function ensureDesktopMusic() {
     if (phoneLayout() || !wantMusic) return;
     const state = window.AppState;
@@ -220,7 +254,10 @@
         GlobalAudio3D.volume = 0.06;
       }
     }
-    if (unlocked) resumeAudio();
+    if (gestured || unlocked) {
+      resumeAudio();
+      unlockEngine();
+    }
     paint(true);
   }
 
@@ -344,6 +381,7 @@
     applyLayout();
     if (ready()) {
       bindState();
+      armAudioEngine();
       if (phoneLayout()) silencePhone();
       else {
         ensureDesktopMusic();
@@ -370,8 +408,18 @@
 
   function onGesture() {
     if (phoneLayout()) return;
+    gestured = true;
     resumeAudio();
+    unlockEngine();
     ensureDesktopMusic();
+    let tries = 0;
+    const retry = () => {
+      if (!wantMusic || phoneLayout() || songPlaying() || ++tries > 40) return;
+      unlockEngine();
+      ensureDesktopMusic();
+      setTimeout(retry, 150);
+    };
+    setTimeout(retry, 150);
   }
 
   function start() {
