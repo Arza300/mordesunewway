@@ -77,6 +77,8 @@
   function pump(clip) {
     const element = elementOf(clip);
     if (!element || reduce.matches) return;
+    // stop Hydra from rebinding the live <video> (samples black on Vercel)
+    clip.canUpdate = false;
     element.loop = true;
     element.muted = true;
     element.playsInline = true;
@@ -104,6 +106,7 @@
       firstFrame: false
     });
     video.start?.();
+    video.canUpdate = false;
     const element = elementOf(video);
     element?.addEventListener('ended', () => pump(video));
     pump(video);
