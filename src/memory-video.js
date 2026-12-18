@@ -53,7 +53,13 @@
   }
 
   function elementOf(clip) {
-    const candidates = [clip?.video?.video, clip?.video?.element?.div, clip?.texture?.image, clip?.uniform?.value?.image];
+    const candidates = [
+      clip?.video?.video,
+      clip?.video?.element?.div,
+      clip?.__videoEl,
+      clip?.texture?.image,
+      clip?.uniform?.value?.image
+    ];
     return candidates.find(node => node && node.tagName === 'VIDEO') || null;
   }
 
@@ -77,8 +83,6 @@
   function pump(clip) {
     const element = elementOf(clip);
     if (!element || reduce.matches) return;
-    // stop Hydra from rebinding the live <video> (samples black on Vercel)
-    clip.canUpdate = false;
     element.loop = true;
     element.muted = true;
     element.playsInline = true;
@@ -86,10 +90,14 @@
       if (element.ended) element.currentTime = 0;
       element.play?.().catch(() => {});
     }
+    if (element.readyState < 2) return;
+    // After the first decoded frame, own the texture so Hydra cannot rebind the live <video>.
+    clip.canUpdate = false;
     const frame = paintBridge(element);
     const tex = clip.texture || clip.videoTexture || clip.uniform?.value;
     if (frame && tex) {
       tex.image = frame;
+      tex.loaded = true;
       tex.needsUpdate = true;
       tex.upload?.();
       if (clip.uniform) clip.uniform.value = tex;
@@ -106,10 +114,21 @@
       firstFrame: false
     });
     video.start?.();
-    video.canUpdate = false;
     const element = elementOf(video);
+    if (element) video.__videoEl = element;
     element?.addEventListener('ended', () => pump(video));
-    pump(video);
+    // Let Hydra create its Texture once, then pump() takes over via canvas.
+    const arm = () => {
+      if (!video) return;
+      const live = elementOf(video) || video.__videoEl;
+      if (live && !video.__videoEl) video.__videoEl = live;
+      if (!live || live.readyState < 2 || !(video.texture || video.uniform?.value)) {
+        requestAnimationFrame(arm);
+        return;
+      }
+      pump(video);
+    };
+    requestAnimationFrame(arm);
     return video;
   }
 
