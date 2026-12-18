@@ -5,9 +5,7 @@
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
   const needle = 'color.rgb *= smoothstep(0.5, 0.05, length(uv-0.5));';
   const plates = [];
-  const logos = [];
   let video = null;
-  let blobUrl = null;
 
   function patch(code) {
     if (!code || code.includes('memoryLuma') || !code.includes(needle)) return code;
@@ -40,190 +38,49 @@
   function collect() {
     const views = window.AppState?.get?.('ViewController/scroll')?.views;
     if (!views) return;
-    const seenPlate = new Set(plates);
-    const seenLogo = new Set(logos);
+    const seen = new Set(plates);
     function walk(node) {
-      if (!node) return;
-      const name = node.shader?.fsName || '';
-      if (name === 'HomeVideoShader' && !seenPlate.has(node)) {
-        seenPlate.add(node);
+      if (!node || seen.has(node)) return;
+      if ((node.shader?.fsName || '') === 'HomeVideoShader') {
+        seen.add(node);
         plates.push(node);
-      }
-      // Glass M samples tVideo from ViewController/video — must receive ved.mp4 too.
-      if (node.shader?.uniforms?.tVideo && (name === 'HomeLogoShader' || name === 'AboutLogoShader') && !seenLogo.has(node)) {
-        seenLogo.add(node);
-        logos.push(node);
       }
       for (const child of node.children || []) walk(child);
     }
     for (const view of views) {
-      if (view.fragName === 'Home' || view.fragName === 'Footer' || view.fragName === 'About') walk(view.scene);
+      if (view.fragName === 'Home' || view.fragName === 'Footer') walk(view.scene);
     }
   }
 
   function elementOf(clip) {
-    const candidates = [
-      clip?.video?.video,
-      clip?.video?.element?.div,
-      clip?.__videoEl,
-      clip?.texture?.image,
-      clip?.uniform?.value?.image
-    ];
+    const candidates = [clip?.video?.video, clip?.video?.element?.div, clip?.texture?.image, clip?.uniform?.value?.image];
     return candidates.find(node => node && node.tagName === 'VIDEO') || null;
-  }
-
-  // Vercel/CDN: <video> plays, but WebGL often samples it as black. Copy frames
-  // through a canvas so the plate texture stays readable without changing look.
-  let bridge = null;
-  function paintBridge(element) {
-    if (!element || element.readyState < 2 || !element.videoWidth) return null;
-    if (!bridge) {
-      bridge = document.createElement('canvas');
-      bridge.width = element.videoWidth;
-      bridge.height = element.videoHeight;
-    } else if (bridge.width !== element.videoWidth || bridge.height !== element.videoHeight) {
-      bridge.width = element.videoWidth;
-      bridge.height = element.videoHeight;
-    }
-    bridge.getContext('2d').drawImage(element, 0, 0, bridge.width, bridge.height);
-    return bridge;
-  }
-
-  function makeBridgeTexture(frame) {
-    const tex = new Texture(frame);
-    tex.format = Texture.RGBAFormat;
-    tex.generateMipmaps = false;
-    tex.minFilter = Texture.LINEAR;
-    tex.magFilter = Texture.LINEAR;
-    tex.dynamic = true;
-    tex.loaded = true;
-    tex.flipY = true;
-    tex.width = frame.width;
-    tex.height = frame.height;
-    return tex;
-  }
-
-  // Push canvas pixels straight into the GL texture. Hydra's video path stays
-  // black on some Vercel/Chrome WebGL2 setups even when <video> plays fine.
-  function pushToGpu(tex, frame) {
-    const gl = typeof Renderer !== 'undefined' ? Renderer.context : null;
-    if (!gl || !tex || !frame) return;
-    if (!tex._gl) {
-      tex.image = frame;
-      tex.needsUpdate = true;
-      tex.needsReupload = true;
-      tex.upload?.();
-      return;
-    }
-    gl.bindTexture(gl.TEXTURE_2D, tex._gl);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-    try {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame);
-    } catch (_) {}
-    tex.needsUpdate = false;
   }
 
   function pump(clip) {
     const element = elementOf(clip);
     if (!element || reduce.matches) return;
     element.loop = true;
-    element.muted = true;
-    element.playsInline = true;
     if (element.ended || (element.readyState >= 2 && element.paused)) {
       if (element.ended) element.currentTime = 0;
       element.play?.().catch(() => {});
     }
-    if (element.readyState < 2) return;
-    // Stop Hydra's VideoTexture from rebinding the live <video> (black on Vercel WebGL2).
-    clip.canUpdate = false;
-    const frame = paintBridge(element);
-    if (!frame || typeof Texture !== 'function') return;
-    let tex = clip.__bridgeTex;
-    if (!tex) {
-      tex = clip.__bridgeTex = makeBridgeTexture(frame);
-      pushToGpu(tex, frame);
-    } else {
-      tex.image = frame;
-      tex.width = frame.width;
-      tex.height = frame.height;
-      tex.loaded = true;
-      pushToGpu(tex, frame);
-    }
-    if (clip.texture && clip.texture !== tex) clip.texture = tex;
-    if (clip.uniform) clip.uniform.value = tex;
   }
 
-  function pathOfVed() {
-    return typeof Assets !== 'undefined' && Assets.getPath
-      ? Assets.getPath('assets/video/ved.mp4')
-      : 'assets/video/ved.mp4';
-  }
-
-  // Blob + own <video> avoids Hydra Video's crossOrigin=anonymous (black WebGL on Vercel).
   function ensureClip() {
-    if (video && video !== false) return video;
-    if (video === false) return null;
+    if (video) return video;
     if (typeof VideoTexture !== 'function' || typeof Stage === 'undefined') return null;
-    video = false;
-    const boot = async () => {
-      let src = pathOfVed();
-      try {
-        const res = await fetch(src);
-        if (res.ok) {
-          const blob = await res.blob();
-          if (blobUrl) URL.revokeObjectURL(blobUrl);
-          blobUrl = URL.createObjectURL(blob);
-          src = blobUrl;
-        }
-      } catch (_) {}
-      const el = document.createElement('video');
-      el.muted = true;
-      el.defaultMuted = true;
-      el.loop = true;
-      el.playsInline = true;
-      el.setAttribute('playsinline', '');
-      el.setAttribute('webkit-playsinline', '');
-      el.preload = 'auto';
-      el.src = src;
-      try { await el.play(); } catch (_) {}
-      const clip = new VideoTexture(el, {
-        loop: true,
-        autoplay: true,
-        muted: true,
-        firstFrame: false
-      });
-      clip.__videoEl = el;
-      clip.start?.();
-      el.addEventListener('ended', () => pump(clip));
-      video = clip;
-      const arm = () => {
-        if (video !== clip) return;
-        if (el.readyState < 2 || !(clip.texture || clip.uniform?.value)) {
-          requestAnimationFrame(arm);
-          return;
-        }
-        pump(clip);
-      };
-      requestAnimationFrame(arm);
-    };
-    boot();
-    return null;
-  }
-
-  function bindShared(clip) {
-    if (!clip?.uniform?.value) return;
-    const shared = window.AppState?.get?.('ViewController/video');
-    if (shared) {
-      shared.canUpdate = false;
-      if (shared.uniform) shared.uniform.value = clip.uniform.value;
-      if (shared.texture && shared.texture !== clip.uniform.value) shared.texture = clip.uniform.value;
-    }
-    for (const logo of logos) {
-      const uniforms = logo.shader?.uniforms;
-      if (!uniforms?.tVideo) continue;
-      if (uniforms.tVideo !== clip.uniform) uniforms.tVideo = clip.uniform;
-      else if (uniforms.tVideo.value !== clip.uniform.value) uniforms.tVideo.value = clip.uniform.value;
-    }
+    video = new VideoTexture('assets/video/ved.mp4', {
+      loop: true,
+      autoplay: true,
+      muted: true,
+      firstFrame: false
+    });
+    video.start?.();
+    const element = elementOf(video);
+    element?.addEventListener('ended', () => pump(video));
+    pump(video);
+    return video;
   }
 
   function plainTarget(event) {
@@ -358,12 +215,10 @@
       requestAnimationFrame(apply);
       return;
     }
-    if (plates.length < 2 || logos.length < 1) collect();
+    if (plates.length < 2) collect();
     const needed = !onPhone || memoryNeeded();
-    if (needed) ensureClip();
-    const clip = video && video !== false ? video : null;
+    const clip = needed ? ensureClip() : video;
     if (clip && needed) pump(clip);
-    if (clip && needed) bindShared(clip);
     const element = elementOf(clip);
     if (onPhone && element && !needed && !element.paused) element.pause?.();
     const ready = !!(needed && element && element.readyState >= 2 && clip?.uniform?.value);
