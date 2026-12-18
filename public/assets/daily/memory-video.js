@@ -1,0 +1,259 @@
+// مكان حرف D: نفس اللوحة، والفيديو يبان خافت زي ذكرى. الحرف نفسه ما يرجعش.
+(() => {
+  const GHOST = 0.24;
+  const STORY = 'https://nabd-elwatan.com/mordesu-studio-%d8%a7%d8%b3%d8%aa%d9%88%d8%af%d9%8a%d9%88-%d8%aa%d9%82%d9%86%d9%8a-%d9%85%d8%b5%d8%b1%d9%8a-%d9%8a%d8%b1%d8%b3%d8%ae-%d8%ad%d8%b6%d9%88%d8%b1%d9%87-%d9%81%d9%8a-%d8%aa%d8%b7/';
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+  const needle = 'color.rgb *= smoothstep(0.5, 0.05, length(uv-0.5));';
+  const plates = [];
+  let video = null;
+
+  function patch(code) {
+    if (!code || code.includes('memoryLuma') || !code.includes(needle)) return code;
+    return code.replace(
+      needle,
+      `${needle}
+    float memoryLuma = dot(color.rgb, vec3(0.30, 0.59, 0.11));
+    color.rgb = mix(color.rgb, vec3(memoryLuma), 0.4);
+    color.rgb = mix(color.rgb, vec3(0.62, 0.7, 0.8), 0.06);`
+    );
+  }
+
+  function grade(shader) {
+    if (!shader || shader.__memoryVideo) return;
+    shader.__memoryVideo = 1;
+    const previous = shader.onBeforeBuild;
+    shader.onBeforeBuild = (code, type) => {
+      if (typeof previous === 'function') {
+        const next = previous(code, type);
+        if (typeof next === 'string') code = next;
+      }
+      return type === 'fs' ? patch(code) : code;
+    };
+    shader.customCompile = `${shader.customCompile || ''}|memory-video`;
+    shader.restoreFS = null;
+    shader.restoreVS = null;
+    shader.resetProgram?.();
+  }
+
+  function collect() {
+    const views = window.AppState?.get?.('ViewController/scroll')?.views;
+    if (!views) return;
+    const seen = new Set(plates);
+    function walk(node) {
+      if (!node || seen.has(node)) return;
+      if ((node.shader?.fsName || '') === 'HomeVideoShader') {
+        seen.add(node);
+        plates.push(node);
+      }
+      for (const child of node.children || []) walk(child);
+    }
+    for (const view of views) {
+      if (view.fragName === 'Home' || view.fragName === 'Footer') walk(view.scene);
+    }
+  }
+
+  function elementOf(clip) {
+    const candidates = [clip?.video?.video, clip?.video?.element?.div, clip?.texture?.image, clip?.uniform?.value?.image];
+    return candidates.find(node => node && node.tagName === 'VIDEO') || null;
+  }
+
+  function pump(clip) {
+    const element = elementOf(clip);
+    if (!element || reduce.matches) return;
+    element.loop = true;
+    if (element.ended || (element.readyState >= 2 && element.paused)) {
+      if (element.ended) element.currentTime = 0;
+      element.play?.().catch(() => {});
+    }
+  }
+
+  function ensureClip() {
+    if (video) return video;
+    if (typeof VideoTexture !== 'function' || typeof Stage === 'undefined') return null;
+    video = new VideoTexture('assets/video/ved.mp4', {
+      loop: true,
+      autoplay: true,
+      muted: true,
+      firstFrame: false
+    });
+    video.start?.();
+    const element = elementOf(video);
+    element?.addEventListener('ended', () => pump(video));
+    pump(video);
+    return video;
+  }
+
+  function plainTarget(event) {
+    const node = event.target;
+    return !(node && node.closest && node.closest('a, button, input, textarea, select, label'));
+  }
+
+  function plateAlpha(plate) {
+    const value = plate?.shader?.uniforms?.uAlpha?.value;
+    return typeof value === 'number' ? value : 0;
+  }
+
+  // المشهد الحالي اللي فعلاً عليه السكرول؛ مش أي Home/Footer لسه marked visible في الخلفية.
+  function focusedMemoryView() {
+    const views = window.AppState?.get?.('ViewController/scroll')?.views || [];
+    for (const view of views) {
+      if (view.fragName === 'Home' || view.fragName === 'Footer') continue;
+      if (!view.visible || view._invisible || view.active === false) continue;
+      const p = view.scrollProgress;
+      // قسم تاني ماسك الشاشة دلوقتي → ممنوع فتح لينك الفيديو.
+      if (typeof p === 'number' && p > 0.12 && p < 0.88) return null;
+    }
+    let best = null;
+    let bestScore = -1;
+    for (const view of views) {
+      if (view.fragName !== 'Home' && view.fragName !== 'Footer') continue;
+      if (!view.visible || view._invisible || view.active === false) continue;
+      const p = view.scrollProgress;
+      if (typeof p !== 'number' || p < 0.08 || p > 0.92) continue;
+      const score = 1 - Math.abs(p - 0.45);
+      if (score > bestScore) {
+        bestScore = score;
+        best = view;
+      }
+    }
+    return best;
+  }
+
+  function overVideo(event) {
+    const view = focusedMemoryView();
+    if (!view || typeof Vector3 !== 'function' || typeof RayManager !== 'function' || typeof Stage === 'undefined') return false;
+    const canvas = window.World?.ELEMENT?.div;
+    const box = canvas?.getBoundingClientRect?.();
+    const width = box?.width || Stage.width;
+    const height = box?.height || Stage.height;
+    if (!width || !height) return false;
+    const x = ((event.clientX - (box?.left || 0)) / width) * Stage.width;
+    const y = ((event.clientY - (box?.top || 0)) / height) * Stage.height;
+    const camera = view.layers?.camera?.camera;
+    if (!camera?.matrixWorld || typeof camera.updateMatrixWorld !== 'function') return false;
+    camera.updateMatrixWorld(true);
+    const origin = new Vector3(camera.matrixWorld.elements[12], camera.matrixWorld.elements[13], camera.matrixWorld.elements[14]);
+    const ndc = new Vector3(x / Stage.width * 2 - 1, -(y / Stage.height) * 2 + 1, 0.5);
+    if (typeof ndc.unproject !== 'function') return false;
+    ndc.unproject(camera);
+    const dir = new Vector3(ndc.x - origin.x, ndc.y - origin.y, ndc.z - origin.z);
+    if (!dir.length || !dir.length()) return false;
+    dir.normalize();
+    const ray = new RayManager();
+    ray.set(origin, dir);
+    const viewPlates = [];
+    function walk(node) {
+      if (!node) return;
+      if ((node.shader?.fsName || '') === 'HomeVideoShader') viewPlates.push(node);
+      for (const child of node.children || []) walk(child);
+    }
+    walk(view.scene);
+    for (const plate of viewPlates) {
+      if (!plate.visible || plateAlpha(plate) < 0.05 || typeof plate.raycast !== 'function') continue;
+      const hits = [];
+      plate.raycast(ray, hits);
+      for (const hit of hits) {
+        if (!(hit.distance > 0) || !Number.isFinite(hit.distance)) continue;
+        const u = hit.uv;
+        // دايرة المحتوى المرئي فقط، مش حواف اللوحة الشفافة.
+        if (u && Math.hypot(u.x - 0.5, u.y - 0.5) < 0.42) return true;
+      }
+    }
+    return false;
+  }
+
+  function watchClicks() {
+    const style = document.createElement('style');
+    style.textContent = 'html.memory-link .cur-confetti .cursor{background:linear-gradient(165deg,rgba(255,244,232,.92),rgba(255,214,186,.4));border-color:rgba(255,228,206,.85)}';
+    document.head.appendChild(style);
+    let down = null;
+    let pointer = null;
+    let hoverFrame = 0;
+    addEventListener('pointerdown', event => {
+      if (event.button !== 0 || !plainTarget(event)) {
+        down = null;
+        return;
+      }
+      // لازم الضغط يبدأ على الفيديو نفسه، مش في حتة تانية وبعدين يتحسب بالغلط.
+      down = { x: event.clientX, y: event.clientY, onVideo: overVideo(event) };
+    });
+    addEventListener('pointerup', event => {
+      if (!down || event.button !== 0) return;
+      const moved = Math.hypot(event.clientX - down.x, event.clientY - down.y);
+      const startedOnVideo = down.onVideo;
+      down = null;
+      if (moved > 8 || !startedOnVideo || !plainTarget(event) || !overVideo(event)) return;
+      window.open(STORY, '_blank', 'noopener,noreferrer');
+    });
+    addEventListener('pointermove', event => {
+      pointer = event;
+      if (hoverFrame) return;
+      hoverFrame = requestAnimationFrame(() => {
+        hoverFrame = 0;
+        document.documentElement.classList.toggle('memory-link', !!(pointer && plainTarget(pointer) && overVideo(pointer)));
+      });
+    });
+  }
+
+  function phoneLayout() {
+    return !!(window.Stage && Stage.width > 0 && Stage.height > Stage.width && Stage.width <= 768);
+  }
+
+  function memoryNeeded() {
+    const views = window.AppState?.get?.('ViewController/scroll')?.views || [];
+    return views.some(view =>
+      (view.fragName === 'Home' || view.fragName === 'Footer') &&
+      view.visible && !view._invisible && (view.scrollProgress == null || view.scrollProgress < 0.98)
+    );
+  }
+
+  let applyTick = 0;
+  function apply() {
+    applyTick += 1;
+    const onPhone = phoneLayout();
+    if (onPhone && applyTick % 3 !== 0) {
+      requestAnimationFrame(apply);
+      return;
+    }
+    if (plates.length < 2) collect();
+    const needed = !onPhone || memoryNeeded();
+    const clip = needed ? ensureClip() : video;
+    if (clip && needed) pump(clip);
+    const element = elementOf(clip);
+    if (onPhone && element && !needed && !element.paused) element.pause?.();
+    const ready = !!(needed && element && element.readyState >= 2 && clip?.uniform?.value);
+    const views = window.AppState?.get?.('ViewController/scroll')?.views || [];
+    for (const plate of plates) {
+      const shader = plate.shader;
+      if (!shader) continue;
+      grade(shader);
+      const owner = views.find(view => {
+        if (view.fragName !== 'Home' && view.fragName !== 'Footer') return false;
+        let found = false;
+        (function walk(node) {
+          if (!node || found) return;
+          if (node === plate) found = true;
+          for (const child of node.children || []) walk(child);
+        })(view.scene);
+        return found;
+      });
+      const ownerLive = !!(
+        owner &&
+        owner.visible &&
+        !owner._invisible &&
+        owner.active !== false &&
+        typeof owner.scrollProgress === 'number' &&
+        owner.scrollProgress > 0.02 &&
+        owner.scrollProgress < 0.98
+      );
+      const show = ready && ownerLive;
+      plate.visible = show;
+      if (shader.uniforms?.uAlpha) shader.uniforms.uAlpha.value = show ? GHOST : 0;
+      if (show && shader.uniforms && shader.uniforms.tMap !== clip.uniform) shader.uniforms.tMap = clip.uniform;
+    }
+    requestAnimationFrame(apply);
+  }
+
+  watchClicks();
+  apply();
+})();
