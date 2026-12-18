@@ -5,7 +5,9 @@
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
   const needle = 'color.rgb *= smoothstep(0.5, 0.05, length(uv-0.5));';
   const plates = [];
+  const logos = [];
   let video = null;
+  let blobUrl = null;
 
   function patch(code) {
     if (!code || code.includes('memoryLuma') || !code.includes(needle)) return code;
@@ -38,17 +40,24 @@
   function collect() {
     const views = window.AppState?.get?.('ViewController/scroll')?.views;
     if (!views) return;
-    const seen = new Set(plates);
+    const seenPlate = new Set(plates);
+    const seenLogo = new Set(logos);
     function walk(node) {
-      if (!node || seen.has(node)) return;
-      if ((node.shader?.fsName || '') === 'HomeVideoShader') {
-        seen.add(node);
+      if (!node) return;
+      const name = node.shader?.fsName || '';
+      if (name === 'HomeVideoShader' && !seenPlate.has(node)) {
+        seenPlate.add(node);
         plates.push(node);
+      }
+      // Glass M samples tVideo from ViewController/video — must receive ved.mp4 too.
+      if (node.shader?.uniforms?.tVideo && (name === 'HomeLogoShader' || name === 'AboutLogoShader') && !seenLogo.has(node)) {
+        seenLogo.add(node);
+        logos.push(node);
       }
       for (const child of node.children || []) walk(child);
     }
     for (const view of views) {
-      if (view.fragName === 'Home' || view.fragName === 'Footer') walk(view.scene);
+      if (view.fragName === 'Home' || view.fragName === 'Footer' || view.fragName === 'About') walk(view.scene);
     }
   }
 
@@ -144,32 +153,77 @@
     if (clip.uniform) clip.uniform.value = tex;
   }
 
+  function pathOfVed() {
+    return typeof Assets !== 'undefined' && Assets.getPath
+      ? Assets.getPath('assets/video/ved.mp4')
+      : 'assets/video/ved.mp4';
+  }
+
+  // Blob + own <video> avoids Hydra Video's crossOrigin=anonymous (black WebGL on Vercel).
   function ensureClip() {
-    if (video) return video;
+    if (video && video !== false) return video;
+    if (video === false) return null;
     if (typeof VideoTexture !== 'function' || typeof Stage === 'undefined') return null;
-    video = new VideoTexture('assets/video/ved.mp4', {
-      loop: true,
-      autoplay: true,
-      muted: true,
-      firstFrame: false
-    });
-    video.start?.();
-    const element = elementOf(video);
-    if (element) video.__videoEl = element;
-    element?.addEventListener('ended', () => pump(video));
-    // Let Hydra create its Texture once, then pump() takes over via canvas.
-    const arm = () => {
-      if (!video) return;
-      const live = elementOf(video) || video.__videoEl;
-      if (live && !video.__videoEl) video.__videoEl = live;
-      if (!live || live.readyState < 2 || !(video.texture || video.uniform?.value)) {
-        requestAnimationFrame(arm);
-        return;
-      }
-      pump(video);
+    video = false;
+    const boot = async () => {
+      let src = pathOfVed();
+      try {
+        const res = await fetch(src);
+        if (res.ok) {
+          const blob = await res.blob();
+          if (blobUrl) URL.revokeObjectURL(blobUrl);
+          blobUrl = URL.createObjectURL(blob);
+          src = blobUrl;
+        }
+      } catch (_) {}
+      const el = document.createElement('video');
+      el.muted = true;
+      el.defaultMuted = true;
+      el.loop = true;
+      el.playsInline = true;
+      el.setAttribute('playsinline', '');
+      el.setAttribute('webkit-playsinline', '');
+      el.preload = 'auto';
+      el.src = src;
+      try { await el.play(); } catch (_) {}
+      const clip = new VideoTexture(el, {
+        loop: true,
+        autoplay: true,
+        muted: true,
+        firstFrame: false
+      });
+      clip.__videoEl = el;
+      clip.start?.();
+      el.addEventListener('ended', () => pump(clip));
+      video = clip;
+      const arm = () => {
+        if (video !== clip) return;
+        if (el.readyState < 2 || !(clip.texture || clip.uniform?.value)) {
+          requestAnimationFrame(arm);
+          return;
+        }
+        pump(clip);
+      };
+      requestAnimationFrame(arm);
     };
-    requestAnimationFrame(arm);
-    return video;
+    boot();
+    return null;
+  }
+
+  function bindShared(clip) {
+    if (!clip?.uniform?.value) return;
+    const shared = window.AppState?.get?.('ViewController/video');
+    if (shared) {
+      shared.canUpdate = false;
+      if (shared.uniform) shared.uniform.value = clip.uniform.value;
+      if (shared.texture && shared.texture !== clip.uniform.value) shared.texture = clip.uniform.value;
+    }
+    for (const logo of logos) {
+      const uniforms = logo.shader?.uniforms;
+      if (!uniforms?.tVideo) continue;
+      if (uniforms.tVideo !== clip.uniform) uniforms.tVideo = clip.uniform;
+      else if (uniforms.tVideo.value !== clip.uniform.value) uniforms.tVideo.value = clip.uniform.value;
+    }
   }
 
   function plainTarget(event) {
@@ -304,10 +358,12 @@
       requestAnimationFrame(apply);
       return;
     }
-    if (plates.length < 2) collect();
+    if (plates.length < 2 || logos.length < 1) collect();
     const needed = !onPhone || memoryNeeded();
-    const clip = needed ? ensureClip() : video;
+    if (needed) ensureClip();
+    const clip = video && video !== false ? video : null;
     if (clip && needed) pump(clip);
+    if (clip && needed) bindShared(clip);
     const element = elementOf(clip);
     if (onPhone && element && !needed && !element.paused) element.pause?.();
     const ready = !!(needed && element && element.readyState >= 2 && clip?.uniform?.value);
