@@ -1,6 +1,7 @@
 // مكان حرف D: نفس اللوحة، والفيديو يبان خافت زي ذكرى. الحرف نفسه ما يرجعش.
 (() => {
-  const GHOST = 0.24;
+  const GHOST = 0.4;
+  const VIDEO_SRC = '/assets/video/ved.mp4';
   const STORY = 'https://nabd-elwatan.com/mordesu-studio-%d8%a7%d8%b3%d8%aa%d9%88%d8%af%d9%8a%d9%88-%d8%aa%d9%82%d9%86%d9%8a-%d9%85%d8%b5%d8%b1%d9%8a-%d9%8a%d8%b1%d8%b3%d8%ae-%d8%ad%d8%b6%d9%88%d8%b1%d9%87-%d9%81%d9%8a-%d8%aa%d8%b7/';
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
   const needle = 'color.rgb *= smoothstep(0.5, 0.05, length(uv-0.5));';
@@ -57,20 +58,47 @@
     return candidates.find(node => node && node.tagName === 'VIDEO') || null;
   }
 
+  function armElement(element) {
+    if (!element) return;
+    element.loop = true;
+    element.muted = true;
+    element.defaultMuted = true;
+    element.autoplay = true;
+    element.playsInline = true;
+    element.setAttribute('playsinline', '');
+    element.setAttribute('webkit-playsinline', '');
+    // absolute path survives SPA deep links on Vercel better than relative assets/...
+    if (!element.src || !/\/assets\/video\/ved\.mp4(?:$|\?)/.test(element.src)) {
+      element.src = VIDEO_SRC;
+    }
+    try { element.crossOrigin = 'anonymous'; } catch {}
+  }
+
   function pump(clip) {
     const element = elementOf(clip);
     if (!element || reduce.matches) return;
-    element.loop = true;
+    armElement(element);
     if (element.ended || (element.readyState >= 2 && element.paused)) {
       if (element.ended) element.currentTime = 0;
       element.play?.().catch(() => {});
     }
+    // keep WebGL sampling fresh — some CDN/hosting paths stall texture uploads
+    if (clip.texture) {
+      clip.texture.image = element;
+      clip.texture.needsUpdate = true;
+      clip.texture.upload?.();
+    }
+    if (clip.videoTexture) {
+      clip.videoTexture.image = element;
+      clip.videoTexture.needsUpdate = true;
+    }
+    if (clip.uniform) clip.uniform.value = clip.texture || clip.videoTexture || clip.uniform.value;
   }
 
   function ensureClip() {
     if (video) return video;
     if (typeof VideoTexture !== 'function' || typeof Stage === 'undefined') return null;
-    video = new VideoTexture('assets/video/ved.mp4', {
+    video = new VideoTexture(VIDEO_SRC.replace(/^\//, ''), {
       loop: true,
       autoplay: true,
       muted: true,
@@ -78,7 +106,13 @@
     });
     video.start?.();
     const element = elementOf(video);
+    armElement(element);
     element?.addEventListener('ended', () => pump(video));
+    // resume after first user gesture if autoplay was blocked on production HTTPS
+    const resume = () => pump(video);
+    addEventListener('pointerdown', resume, { once: true, passive: true });
+    addEventListener('touchstart', resume, { once: true, passive: true });
+    addEventListener('wheel', resume, { once: true, passive: true });
     pump(video);
     return video;
   }
