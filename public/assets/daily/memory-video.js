@@ -53,18 +53,52 @@
   }
 
   function elementOf(clip) {
-    const candidates = [clip?.video?.video, clip?.video?.element?.div, clip?.texture?.image, clip?.uniform?.value?.image];
+    const candidates = [
+      clip?.__videoEl,
+      clip?.video?.video,
+      clip?.video?.element?.div,
+      clip?.texture?.image,
+      clip?.uniform?.value?.image
+    ];
     return candidates.find(node => node && node.tagName === 'VIDEO') || null;
   }
 
-  function pump(clip) {
-    const element = elementOf(clip);
-    if (!element || reduce.matches) return;
-    element.loop = true;
-    if (element.ended || (element.readyState >= 2 && element.paused)) {
-      if (element.ended) element.currentTime = 0;
-      element.play?.().catch(() => {});
+  function armElement(clip, element) {
+    if (!clip || !element || element.__memoryArmed) return;
+    element.__memoryArmed = 1;
+    clip.__videoEl = element;
+    for (const event of ['loadeddata', 'canplay', 'playing', 'ended']) {
+      element.addEventListener(event, () => pump(clip));
     }
+  }
+
+  function pump(clip) {
+    if (!clip || reduce.matches) return false;
+    const element = elementOf(clip);
+    if (!element) return false;
+    armElement(clip, element);
+    element.loop = true;
+    element.muted = true;
+    element.defaultMuted = true;
+    element.autoplay = true;
+    element.playsInline = true;
+    element.setAttribute('playsinline', '');
+    element.setAttribute('webkit-playsinline', '');
+    element.setAttribute('muted', '');
+    if (element.ended) element.currentTime = 0;
+    if (element.paused || element.readyState < 2) {
+      const play = element.play?.();
+      if (play && typeof play.catch === 'function') play.catch(() => {});
+    }
+    // Keep the plate texture wired even if Hydra's first autoplay race loses a frame.
+    if (clip.texture) {
+      if (!clip.texture.image) clip.texture.image = element;
+      clip.texture.loaded = element.readyState >= 2;
+      clip.texture.needsUpdate = true;
+      if (clip.uniform) clip.uniform.value = clip.texture;
+    }
+    if (element.readyState >= 2) clip.__memoryReady = 1;
+    return !!clip.__memoryReady;
   }
 
   function ensureClip() {
@@ -77,9 +111,17 @@
       firstFrame: false
     });
     video.start?.();
-    const element = elementOf(video);
-    element?.addEventListener('ended', () => pump(video));
-    pump(video);
+    const arm = () => {
+      if (!video) return;
+      const element = elementOf(video);
+      if (!element) {
+        requestAnimationFrame(arm);
+        return;
+      }
+      armElement(video, element);
+      pump(video);
+    };
+    requestAnimationFrame(arm);
     return video;
   }
 
@@ -218,10 +260,11 @@
     if (plates.length < 2) collect();
     const needed = !onPhone || memoryNeeded();
     const clip = needed ? ensureClip() : video;
-    if (clip && needed) pump(clip);
+    const playing = !!(clip && needed && pump(clip));
     const element = elementOf(clip);
     if (onPhone && element && !needed && !element.paused) element.pause?.();
-    const ready = !!(needed && element && element.readyState >= 2 && clip?.uniform?.value);
+    // Sticky ready: once frames decoded once, keep the plate up across refresh races.
+    const ready = !!(needed && clip?.uniform?.value && (playing || clip.__memoryReady));
     const views = window.AppState?.get?.('ViewController/scroll')?.views || [];
     for (const plate of plates) {
       const shader = plate.shader;
