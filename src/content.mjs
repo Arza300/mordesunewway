@@ -1,7 +1,9 @@
 export const github = 'https://github.com/Snychng/daily-design';
 export const brand = 'Daily Design .Art';
 export const slogan = 'Explore the art of UI, one day at a time.';
-export const siteTitle = 'mordesu studio';
+export const siteTitle = 'Mordesu Studio | Web Design & Development Studio';
+export const siteDescription = 'At Mordesu Studio, we turn bold ideas into powerful digital experiences that inspire, perform, and leave a lasting impression.';
+export const siteShortName = 'Mordesu Studio';
 export const labHeadline = 'DIGITAL\nVISION\nBUILT';
 export const labBody = 'WE ENGINEER MODERN WEBSITES,\nSMART PLATFORMS & CUSTOM\nDIGITAL SOLUTIONS';
 

@@ -10,7 +10,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import opentype from 'three/addons/libs/opentype.module.js';
 import polygonClipping from 'polygon-clipping';
 import sharp from 'sharp';
-import { brand, slogan, siteTitle, github, studies, labHeadline, labBody } from '../src/content.mjs';
+import { brand, slogan, siteTitle, siteDescription, siteShortName, github, studies, labHeadline, labBody } from '../src/content.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const reference = path.join(root, 'vendor/activetheory');
@@ -140,7 +140,7 @@ await write('assets/js/app.1780406240914.js', app);
 
 let html = await fs.readFile(path.join(reference, 'index.html'), 'utf8');
 const sourceDescription = 'Founded in 2012. We blend story, art & technology as an in-house team of passionate makers. Our industry-leading web toolset consistently delivers award-winning work through quality & performance. ';
-html = html.replaceAll('Active Theory · Creative Digital Experiences', siteTitle).replaceAll(sourceDescription, slogan)
+html = html.replaceAll('Active Theory · Creative Digital Experiences', siteTitle).replaceAll(sourceDescription, siteDescription)
   .replaceAll('https://storage.googleapis.com/activetheory-v6.appspot.com/media/social.jpg', '/assets/daily/hero.jpg')
   .replaceAll('https://activetheory.net', '/').replaceAll('content="Active Theory"', `content="${siteTitle}"`)
   .replace(/\s*<script>\s*window\.dataLayer[\s\S]*?<\/script>/, '');
@@ -192,7 +192,7 @@ await write('assets/data/uil.json', JSON.stringify(uil));
 for (const version of ['dev', 'latest']) {
   await write(`remote/cms/projects-${version}.json`, JSON.stringify(studies));
   const social = { url: '/assets/daily/hero.jpg' };
-  await write(`remote/cms/metadata-${version}.json`, JSON.stringify({ title: siteTitle, description: slogan, ogImage: social, twitterImage: social }));
+  await write(`remote/cms/metadata-${version}.json`, JSON.stringify({ title: siteTitle, description: siteDescription, ogImage: social, twitterImage: social }));
   await write(`remote/cms/contact-${version}.json`, JSON.stringify({ links: [{ title: 'GitHub', url: github }] }));
 }
 await write('local/geo.json', JSON.stringify({ location: { countryCode: 'CN' } }));
@@ -280,7 +280,7 @@ await write('assets/daily/github.png', await sharp(Buffer.from(githubSVG)).resiz
     await write(`assets/meta/${size === 180 ? 'apple-touch-icon' : `favicon-${size}x${size}`}.png`, image);
   }
 }
-await write('assets/meta/manifest.json', JSON.stringify({ name: siteTitle, short_name: siteTitle, start_url: '/', display: 'standalone', background_color: '#000', theme_color: '#000' }));
+await write('assets/meta/manifest.json', JSON.stringify({ name: siteTitle, short_name: siteShortName, start_url: '/', display: 'standalone', background_color: '#000', theme_color: '#000' }));
 await write('assets/meta/safari-pinned-tab.svg', `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><path fill="#000" d="M3 28V4h5.2l5.4 12.8L19 4h5.2v24h-4.4V12.2L15.2 28h-2.4L8.2 12.2V28H3zm20.2-2.2 3.6-2.6 3.6 2.6-1.3-4.1 3.6-2.6h-4.5L26.2 15l-1.8 4.1h-4.5l3.6 2.6-1.3 4.1z"/></svg>`);
 
 // 只替换模型顶点；各场景位置、旋转、比例、材质和响应函数不变。
