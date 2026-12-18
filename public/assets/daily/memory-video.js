@@ -57,39 +57,40 @@
     return candidates.find(node => node && node.tagName === 'VIDEO') || null;
   }
 
-  // On Vercel/HTTPS, Hydra sets crossOrigin=anonymous; without matching CORS on
-  // Range responses WebGL samples black while the <video> still plays. Same-origin
-  // does not need CORS — strip it and keep the local look.
-  function untaint(element) {
-    if (!element || element.__mordesuUntaint) return;
-    element.__mordesuUntaint = 1;
-    const path = '/assets/video/ved.mp4';
-    element.removeAttribute('crossorigin');
-    try { element.crossOrigin = null; } catch {}
-    element.src = path;
-    element.load?.();
-    element.muted = true;
-    element.defaultMuted = true;
-    element.loop = true;
-    element.playsInline = true;
-    element.setAttribute('playsinline', '');
-    element.play?.().catch(() => {});
+  // Vercel/CDN: <video> plays, but WebGL often samples it as black. Copy frames
+  // through a canvas so the plate texture stays readable without changing look.
+  let bridge = null;
+  function paintBridge(element) {
+    if (!element || element.readyState < 2 || !element.videoWidth) return null;
+    if (!bridge) {
+      bridge = document.createElement('canvas');
+      bridge.width = element.videoWidth;
+      bridge.height = element.videoHeight;
+    } else if (bridge.width !== element.videoWidth || bridge.height !== element.videoHeight) {
+      bridge.width = element.videoWidth;
+      bridge.height = element.videoHeight;
+    }
+    bridge.getContext('2d').drawImage(element, 0, 0, bridge.width, bridge.height);
+    return bridge;
   }
 
   function pump(clip) {
     const element = elementOf(clip);
     if (!element || reduce.matches) return;
-    untaint(element);
     element.loop = true;
+    element.muted = true;
+    element.playsInline = true;
     if (element.ended || (element.readyState >= 2 && element.paused)) {
       if (element.ended) element.currentTime = 0;
       element.play?.().catch(() => {});
     }
-    if (clip.texture && element.readyState >= 2) {
-      if (clip.texture.image !== element) clip.texture.image = element;
-      clip.texture.needsUpdate = true;
-      clip.texture.upload?.();
-      if (clip.uniform) clip.uniform.value = clip.texture;
+    const frame = paintBridge(element);
+    const tex = clip.texture || clip.videoTexture || clip.uniform?.value;
+    if (frame && tex) {
+      tex.image = frame;
+      tex.needsUpdate = true;
+      tex.upload?.();
+      if (clip.uniform) clip.uniform.value = tex;
     }
   }
 
@@ -104,7 +105,6 @@
     });
     video.start?.();
     const element = elementOf(video);
-    untaint(element);
     element?.addEventListener('ended', () => pump(video));
     pump(video);
     return video;
