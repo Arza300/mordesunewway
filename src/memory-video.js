@@ -88,9 +88,30 @@
     tex.magFilter = Texture.LINEAR;
     tex.dynamic = true;
     tex.loaded = true;
+    tex.flipY = true;
     tex.width = frame.width;
     tex.height = frame.height;
     return tex;
+  }
+
+  // Push canvas pixels straight into the GL texture. Hydra's video path stays
+  // black on some Vercel/Chrome WebGL2 setups even when <video> plays fine.
+  function pushToGpu(tex, frame) {
+    const gl = typeof Renderer !== 'undefined' ? Renderer.context : null;
+    if (!gl || !tex || !frame) return;
+    if (!tex._gl) {
+      tex.image = frame;
+      tex.needsUpdate = true;
+      tex.needsReupload = true;
+      tex.upload?.();
+      return;
+    }
+    gl.bindTexture(gl.TEXTURE_2D, tex._gl);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    try {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame);
+    } catch (_) {}
+    tex.needsUpdate = false;
   }
 
   function pump(clip) {
@@ -99,9 +120,6 @@
     element.loop = true;
     element.muted = true;
     element.playsInline = true;
-    if (element.crossOrigin !== 'anonymous') {
-      try { element.crossOrigin = 'anonymous'; } catch (_) {}
-    }
     if (element.ended || (element.readyState >= 2 && element.paused)) {
       if (element.ended) element.currentTime = 0;
       element.play?.().catch(() => {});
@@ -114,13 +132,13 @@
     let tex = clip.__bridgeTex;
     if (!tex) {
       tex = clip.__bridgeTex = makeBridgeTexture(frame);
-      tex.upload?.();
+      pushToGpu(tex, frame);
     } else {
       tex.image = frame;
       tex.width = frame.width;
       tex.height = frame.height;
       tex.loaded = true;
-      tex.needsUpdate = true;
+      pushToGpu(tex, frame);
     }
     if (clip.texture && clip.texture !== tex) clip.texture = tex;
     if (clip.uniform) clip.uniform.value = tex;
