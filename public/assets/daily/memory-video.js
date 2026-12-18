@@ -96,7 +96,17 @@
     const frame = paintBridge(element);
     const tex = clip.texture || clip.videoTexture || clip.uniform?.value;
     if (frame && tex) {
+      // VideoTexture defaults to RGBFormat; canvas frames are RGBA. RGB+canvas
+      // silently fails texImage2D on WebGL2 (Vercel/Chrome), leaving a black plate.
+      if (tex.image !== frame || tex.format !== Texture.RGBAFormat) {
+        tex.needsReupload = true;
+        delete tex.glFormat;
+      }
       tex.image = frame;
+      tex.format = Texture.RGBAFormat;
+      tex.width = frame.width;
+      tex.height = frame.height;
+      tex.dynamic = true;
       tex.loaded = true;
       tex.needsUpdate = true;
       tex.upload?.();
