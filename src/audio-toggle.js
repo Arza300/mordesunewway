@@ -188,6 +188,42 @@
     return !!window.AppState?.get?.('Global/audioEnabled');
   }
 
+  function storedMuted() {
+    try {
+      return window.Storage?.get?.('muted') === true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // NavUI الأصلي بيقفل الصوت افتراضيًا. على الديسكتوب نشغّل موسيقى الخلفية للزائر
+  // ما لم يكن كتمها قبل كده، ونفتح AudioContext مع أول تفاعل عشان المتصفح ما يمنعهاش.
+  let wantMusic = !storedMuted();
+  let unlocked = false;
+
+  function resumeAudio() {
+    try {
+      const ctx = window.GlobalAudio3D?.context || window.GlobalAudio3D?._context;
+      if (ctx?.state === 'suspended') ctx.resume?.();
+    } catch (_) {}
+    unlocked = true;
+  }
+
+  function ensureDesktopMusic() {
+    if (phoneLayout() || !wantMusic) return;
+    const state = window.AppState;
+    if (!state?.set) return;
+    if (!enabled()) state.set('Global/audioEnabled', true);
+    if (window.GlobalAudio3D) {
+      GlobalAudio3D.muted = false;
+      if (typeof GlobalAudio3D.volume === 'number' && GlobalAudio3D.volume < 0.02) {
+        GlobalAudio3D.volume = 0.06;
+      }
+    }
+    if (unlocked) resumeAudio();
+    paint(true);
+  }
+
   function paint(on) {
     button.classList.toggle('is-muted', !on);
     button.setAttribute('aria-pressed', on ? 'true' : 'false');
@@ -209,8 +245,11 @@
     if (phoneLayout()) return;
     const state = window.AppState;
     if (!state?.set) return;
+    resumeAudio();
     const next = !enabled();
+    wantMusic = next;
     state.set('Global/audioEnabled', next);
+    if (window.GlobalAudio3D) GlobalAudio3D.muted = !next;
     paint(next);
   }
 
@@ -226,6 +265,11 @@
       if (phoneLayout()) {
         if (value) silencePhone();
         else paint(false);
+        return;
+      }
+      // NavUI بيحط false بعد التحميل؛ رجّع التشغيل طالما الزائر ما كتمش.
+      if (!value && wantMusic) {
+        ensureDesktopMusic();
         return;
       }
       paint(!!value);
@@ -301,7 +345,10 @@
     if (ready()) {
       bindState();
       if (phoneLayout()) silencePhone();
-      else paint(enabled());
+      else {
+        ensureDesktopMusic();
+        paint(enabled());
+      }
       return;
     }
     if (++tries > 600) {
@@ -321,6 +368,12 @@
     requestAnimationFrame(keepPhoneSilent);
   }
 
+  function onGesture() {
+    if (phoneLayout()) return;
+    resumeAudio();
+    ensureDesktopMusic();
+  }
+
   function start() {
     mount();
     paint(false);
@@ -329,6 +382,9 @@
     keepPhoneSilent();
     addEventListener('resize', applyLayout, { passive: true });
     addEventListener('orientationchange', applyLayout, { passive: true });
+    for (const event of ['pointerdown', 'keydown', 'touchstart', 'wheel']) {
+      addEventListener(event, onGesture, { passive: true });
+    }
   }
 
   if (document.readyState === 'loading') {
