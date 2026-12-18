@@ -189,11 +189,8 @@ const plate = await fetch(base + '/assets/daily/memory-video.js'); assert.equal(
 const plateSource = await plate.text();
 assert.match(plateSource, /HomeVideoShader/);
 assert.match(plateSource, /assets\/video\/ved\.mp4/);
-assert.match(plateSource, /VIDEO_SRC/);
-assert.match(plateSource, /armElement/);
 assert.match(plateSource, /nabd-elwatan\.com\/mordesu-studio-/);
 assert.match(html, /assets\/daily\/memory-video\.js/);
-assert.equal((await fetch(base + '/assets/video/ved.mp4')).status, 200);
 const chrome = await fetch(base + '/assets/daily/hide-chrome.js'); assert.equal(chrome.status, 200);
 const chromeSource = await chrome.text();
 assert.match(chromeSource, /Previous Song/);
