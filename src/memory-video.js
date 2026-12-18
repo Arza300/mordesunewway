@@ -57,13 +57,39 @@
     return candidates.find(node => node && node.tagName === 'VIDEO') || null;
   }
 
+  // On Vercel/HTTPS, Hydra sets crossOrigin=anonymous; without matching CORS on
+  // Range responses WebGL samples black while the <video> still plays. Same-origin
+  // does not need CORS — strip it and keep the local look.
+  function untaint(element) {
+    if (!element || element.__mordesuUntaint) return;
+    element.__mordesuUntaint = 1;
+    const path = '/assets/video/ved.mp4';
+    element.removeAttribute('crossorigin');
+    try { element.crossOrigin = null; } catch {}
+    element.src = path;
+    element.load?.();
+    element.muted = true;
+    element.defaultMuted = true;
+    element.loop = true;
+    element.playsInline = true;
+    element.setAttribute('playsinline', '');
+    element.play?.().catch(() => {});
+  }
+
   function pump(clip) {
     const element = elementOf(clip);
     if (!element || reduce.matches) return;
+    untaint(element);
     element.loop = true;
     if (element.ended || (element.readyState >= 2 && element.paused)) {
       if (element.ended) element.currentTime = 0;
       element.play?.().catch(() => {});
+    }
+    if (clip.texture && element.readyState >= 2) {
+      if (clip.texture.image !== element) clip.texture.image = element;
+      clip.texture.needsUpdate = true;
+      clip.texture.upload?.();
+      if (clip.uniform) clip.uniform.value = clip.texture;
     }
   }
 
@@ -78,6 +104,7 @@
     });
     video.start?.();
     const element = elementOf(video);
+    untaint(element);
     element?.addEventListener('ended', () => pump(video));
     pump(video);
     return video;

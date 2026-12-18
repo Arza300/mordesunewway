@@ -3,6 +3,17 @@
   "installCommand": "npm ci",
   "buildCommand": "npm run build",
   "outputDirectory": "public",
+  "headers": [
+    {
+      "source": "/assets/video/(.*\\.mp4)",
+      "headers": [
+        { "key": "Access-Control-Allow-Origin", "value": "*" },
+        { "key": "Access-Control-Allow-Headers", "value": "Range, Origin" },
+        { "key": "Access-Control-Expose-Headers", "value": "Content-Range, Accept-Ranges, Content-Length" },
+        { "key": "Accept-Ranges", "value": "bytes" }
+      ]
+    }
+  ],
   "rewrites": [
     {
       "source": "/((?!assets/|remote/|local/|models/).*)",
